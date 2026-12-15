@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useStore } from '../../data/store';
 import { BaixaModal } from './BaixaModal';
+import { BancoInter } from './BancoInter';
 import type { AccountsPayable, AcaoFinanceira } from '../../types';
 import { 
   Plus, X, ArrowUpRight, ArrowDownRight, FileText, Check, 
@@ -151,7 +152,7 @@ export const Finance: React.FC = () => {
     addFinancialAction, updateFinancialActionStatus
   } = useStore();
 
-  const [activeSubTab, setActiveSubTab] = useState<'receivables' | 'payables' | 'invoices' | 'schedule'>('receivables');
+  const [activeSubTab, setActiveSubTab] = useState<'receivables' | 'payables' | 'invoices' | 'schedule' | 'banco'>('receivables');
   
   // Modals
   const [isAddReceivableOpen, setIsAddReceivableOpen] = useState(false);
@@ -497,6 +498,12 @@ export const Finance: React.FC = () => {
         >
           Agenda Financeira
         </button>
+        <button 
+          className={`tab-btn ${activeSubTab === 'banco' ? 'active' : ''}`}
+          onClick={() => setActiveSubTab('banco')}
+        >
+          Banco
+        </button>
       </div>
 
       {/* Painéis */}
@@ -750,6 +757,9 @@ export const Finance: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* ABA 5: BANCO (Inter) */}
+        {activeSubTab === 'banco' && <BancoInter />}
 
         {/* ABA 4: AGENDA FINANCEIRA */}
         {activeSubTab === 'schedule' && (
