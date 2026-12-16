@@ -65,6 +65,8 @@ interface StoreContextType {
   updateAccountsPayableStatus: (id: string, status: AccountsPayable['status'], paymentDate?: string, financialAccountId?: string) => void;
 
   // Baixas (total ou parcial) e desfazer, para contas a receber e a pagar
+  // Relê o banco (ex.: depois que o Banco Inter deu baixa pelo servidor).
+  recarregar: () => Promise<void>;
   registrarBaixa: (tipo: 'receber' | 'pagar', id: string, baixa: Omit<Baixa, 'id' | 'registradaEm'>, extraReceber?: Partial<Transaction>) => void;
   desfazerBaixa: (tipo: 'receber' | 'pagar', id: string, baixaId?: string) => void;
   atualizarTransacao: (id: string, mudancas: Partial<Transaction>) => void;
@@ -268,6 +270,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       window.removeEventListener('focus', aoVoltar);
     };
   }, []);
+
+  const recarregar = async () => {
+    const salvo = await carregarEstado();
+    if (temPendencias()) return;
+    for (const [chave, [definir, inicial]] of Object.entries(colecoes())) {
+      definir(chave in salvo ? salvo[chave] : inicial);
+    }
+  };
 
   const save = (key: string, data: any) => {
     salvarColecao(key, data);
@@ -1055,7 +1065,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       addTransaction, updateTransactionStatus, addInvoice, updateInvoiceStatus,
       addPartnerRepayment, updatePartnerRepaymentStatus,
       addAccountsPayable, updateAccountsPayableStatus,
-      registrarBaixa, desfazerBaixa, atualizarTransacao, atualizarNota,
+      recarregar, registrarBaixa, desfazerBaixa, atualizarTransacao, atualizarNota,
       addFinancialAction, updateFinancialActionStatus,
       addFinancialAccount, updateFinancialAccount, toggleFinancialAccountStatus,
       addFinancialEvent, updateFinancialEvent, updateFinancialEventStatus,
