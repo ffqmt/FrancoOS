@@ -17,7 +17,7 @@ export type Integracao = {
   webhook_token: string;
 };
 
-type Movimento = {
+export type Movimento = {
   user_id: string;
   banco: "inter";
   chave: string;
@@ -34,7 +34,7 @@ type Movimento = {
 
 const digitos = (v?: string | null) => (v ?? "").replace(/\D/g, "");
 const semAcento = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-const PALAVRAS_VAZIAS = new Set(["ltda", "me", "mei", "eireli", "epp", "sa", "s/a", "ss", "s/s", "de", "da", "do", "das", "dos", "e", "comercio", "servicos"]);
+const PALAVRAS_VAZIAS = new Set(["ltda", "me", "mei", "eireli", "epp", "sa", "s/a", "ss", "s/s", "de", "da", "do", "das", "dos", "e", "comercio", "servicos", "pix", "recebido", "recebida", "transferencia", "ted", "doc", "credito", "pagamento", "boleto"]);
 const palavras = (t?: string | null) =>
   semAcento(t ?? "").replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((p) => p.length > 2 && !PALAVRAS_VAZIAS.has(p));
 
@@ -142,7 +142,7 @@ type Registro = { colecao: string; id: string; dados: Record<string, any> }; // 
 type BaixaLinha = { valor: number };
 
 /** Dá baixa automática nos créditos "novos" que têm um recebimento óbvio. Devolve quantos conciliou. */
-export async function conciliar(db: SupabaseClient, integ: Integracao) {
+export async function conciliar(db: SupabaseClient, integ: Pick<Integracao, "user_id" | "conta_financeira_id">) {
   const { data: novos, error: e1 } = await db
     .from("os_banco_movimentos")
     .select("id, data, valor, forma, pagador_nome, pagador_doc, descricao")

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Check, Undo2, EyeOff, Landmark } from 'lucide-react';
+import { RefreshCw, Check, Undo2, EyeOff, Landmark, Upload } from 'lucide-react';
 import { useStore } from '../../data/store';
 import { supabaseNavegador } from '@/lib/supabase-navegador';
 
@@ -64,6 +64,23 @@ export const BancoInter: React.FC = () => {
     }
   };
 
+  const importar = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const arquivo = e.target.files?.[0];
+    e.target.value = '';
+    if (!arquivo) return;
+    setSincronizando(true);
+    setAviso('');
+    try {
+      const r = await fetch('/api/banco/importar', { method: 'POST', body: await arquivo.text() });
+      const j = await r.json();
+      if (!r.ok) setAviso(j.erro ?? 'Não deu para ler o arquivo.');
+      else setAviso(`Extrato de ${dataBR(j.periodo?.[0])} a ${dataBR(j.periodo?.[1])}: ${j.creditos} entradas, ${j.conciliados} baixas automáticas.`);
+      await Promise.all([carregar(), recarregar()]);
+    } finally {
+      setSincronizando(false);
+    }
+  };
+
   const nomeCliente = (id?: string) => clients.find(c => c.id === id)?.name ?? 'Venda geral';
   const falta = (t: (typeof transactions)[number]) =>
     Math.round((t.amount - (t.baixas ?? []).reduce((s, b) => s + b.valor, 0)) * 100) / 100;
@@ -115,22 +132,33 @@ export const BancoInter: React.FC = () => {
   return (
     <div className="tab-pane">
       <div className="tab-pane-header">
-        <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Landmark size={16} /> Banco Inter: o que entrou na conta</h4>
-        <button className="btn btn-primary" onClick={sincronizar} disabled={sincronizando || !integ}>
-          <RefreshCw size={14} /> {sincronizando ? 'Lendo o Inter…' : 'Sincronizar agora'}
-        </button>
+        <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Landmark size={16} /> Banco: o que entrou na conta</h4>
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
+          <label className="btn btn-secondary" style={{ cursor: sincronizando ? 'wait' : 'pointer' }}>
+            <Upload size={14} /> Importar extrato (OFX)
+            <input type="file" accept=".ofx,.OFX" onChange={importar} disabled={sincronizando} style={{ display: 'none' }} />
+          </label>
+          {integ && (
+            <button className="btn btn-primary" onClick={sincronizar} disabled={sincronizando}>
+              <RefreshCw size={14} /> {sincronizando ? 'Lendo o banco…' : 'Sincronizar agora'}
+            </button>
+          )}
+        </div>
       </div>
 
-      {!integ ? (
-        <p className="text-muted">O Banco Inter ainda não foi ligado. Quando a integração estiver criada, os Pix, boletos e transferências recebidos aparecem aqui.</p>
-      ) : (
+      {aviso && <p className="fw-600">{aviso}</p>}
+      {!integ && (
+        <p className="text-muted" style={{ marginTop: 0 }}>
+          Baixe o extrato em OFX no app do Inter (Extrato &gt; Exportar &gt; OFX) e importe aqui. Pode repetir o mesmo período: nada é duplicado.
+        </p>
+      )}
+      {(integ || movs.length > 0) && (
         <>
-          <p className="text-muted" style={{ marginTop: 0 }}>
+          {integ && <p className="text-muted" style={{ marginTop: 0 }}>
             Última leitura: {integ.ultima_sincronizacao ? new Date(integ.ultima_sincronizacao).toLocaleString('pt-BR') : 'ainda não'}
             {integ.chave_pix ? ' · Pix chegam na hora' : ''} · leitura automática todo dia de manhã.
             {integ.ultimo_erro && <><br /><span style={{ color: 'var(--danger, #e5484d)' }}>Último erro: {integ.ultimo_erro}</span></>}
-          </p>
-          {aviso && <p className="fw-600">{aviso}</p>}
+          </p>}
 
           <div className="finance-tabs-nav" style={{ marginBottom: '0.75rem' }}>
             {(['novo', 'conciliado', 'ignorado', 'todos'] as Filtro[]).map(f => (
