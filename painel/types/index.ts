@@ -244,6 +244,8 @@ export interface Client {
   segmento?: string;
   origem?: string;
   tags?: string[];
+  // Nomes com que o cliente aparece no extrato (ex.: "YBD Empreendimentos" paga pela ATPLAN).
+  pagadoresBanco?: string[];
 }
 
 export interface Company {
