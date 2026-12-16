@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useStore } from '../../data/store';
 import { BaixaModal } from './BaixaModal';
-import { BancoInter } from './BancoInter';
+import { Banco } from './Banco';
 import type { AccountsPayable, AcaoFinanceira } from '../../types';
 import { 
   Plus, X, ArrowUpRight, ArrowDownRight, FileText, Check, 
@@ -759,7 +759,7 @@ export const Finance: React.FC = () => {
         )}
 
         {/* ABA 5: BANCO (Inter) */}
-        {activeSubTab === 'banco' && <BancoInter />}
+        {activeSubTab === 'banco' && <Banco />}
 
         {/* ABA 4: AGENDA FINANCEIRA */}
         {activeSubTab === 'schedule' && (

@@ -1,12 +1,10 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { aplicarAutomatico } from "@/lib/banco";
 import { extratoCompleto, type CredenciaisInter, type PixRecebido, type TransacaoExtrato } from "@/lib/inter";
 
-// Traz os movimentos do Inter para os_banco_movimentos e dá baixa sozinho nos recebimentos
-// (os_registros / fos_transactions) quando não há dúvida:
-//  1) o CPF/CNPJ de quem pagou é de um cliente (ou CNPJ dele) e há um recebimento em aberto com o mesmo valor; ou
-//  2) só um recebimento em aberto tem aquele valor e o nome de quem pagou bate com o nome do cliente.
-// O resto fica "novo" para a Fernanda escolher no painel (Financeiro > Banco).
+// Traz os movimentos do Inter (API) para os_banco_movimentos e classifica o que for óbvio (lib/banco.ts).
+// O resto fica "a classificar" no painel (Financeiro > Banco).
 
 export type Integracao = {
   user_id: string;
@@ -33,10 +31,6 @@ export type Movimento = {
 };
 
 const digitos = (v?: string | null) => (v ?? "").replace(/\D/g, "");
-const semAcento = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-const PALAVRAS_VAZIAS = new Set(["ltda", "me", "mei", "eireli", "epp", "sa", "s/a", "ss", "s/s", "de", "da", "do", "das", "dos", "e", "comercio", "servicos", "pix", "recebido", "recebida", "transferencia", "ted", "doc", "credito", "pagamento", "boleto"]);
-const palavras = (t?: string | null) =>
-  semAcento(t ?? "").replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((p) => p.length > 2 && !PALAVRAS_VAZIAS.has(p));
 
 export async function carregarIntegracao(db: SupabaseClient, userId?: string) {
   let q = db.from("os_banco_integracoes").select("*").eq("banco", "inter").eq("ativo", true);
@@ -138,111 +132,7 @@ export async function sincronizarInter(db: SupabaseClient, integ: Integracao, di
   }
 }
 
-type Registro = { colecao: string; id: string; dados: Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
-type BaixaLinha = { valor: number };
-
-/** Dá baixa automática nos créditos "novos" que têm um recebimento óbvio. Devolve quantos conciliou. */
+/** Classifica sozinho o que for óbvio (regras, recebimentos e contas a pagar). Ver lib/banco.ts. */
 export async function conciliar(db: SupabaseClient, integ: Pick<Integracao, "user_id" | "conta_financeira_id">) {
-  const { data: novos, error: e1 } = await db
-    .from("os_banco_movimentos")
-    .select("id, data, valor, forma, pagador_nome, pagador_doc, descricao")
-    .eq("user_id", integ.user_id)
-    .eq("tipo", "C")
-    .eq("situacao", "novo")
-    .order("data");
-  if (e1) throw e1;
-  if (!novos?.length) return 0;
-
-  const { data: regs, error: e2 } = await db
-    .from("os_registros")
-    .select("colecao, id, dados")
-    .eq("user_id", integ.user_id)
-    .in("colecao", ["fos_transactions", "fos_clients", "fos_companies"])
-    .neq("id", "__colecao");
-  if (e2) throw e2;
-  const linhas = (regs ?? []) as Registro[];
-
-  // CPF/CNPJ -> clientes; e palavras do nome de cada cliente.
-  const clientesDoDoc = new Map<string, Set<string>>();
-  const nomes = new Map<string, Set<string>>();
-  const ligar = (doc: string, cliente: string) => {
-    if (doc.length < 11) return;
-    if (!clientesDoDoc.has(doc)) clientesDoDoc.set(doc, new Set());
-    clientesDoDoc.get(doc)!.add(cliente);
-  };
-  for (const l of linhas) {
-    if (l.colecao === "fos_clients") {
-      ligar(digitos(l.dados.cnpj), l.id);
-      nomes.set(l.id, new Set([...palavras(l.dados.name), ...palavras(l.dados.corporateName)]));
-    } else if (l.colecao === "fos_companies" && l.dados.clientId) {
-      ligar(digitos(l.dados.cnpj), l.dados.clientId);
-      const s = nomes.get(l.dados.clientId) ?? new Set<string>();
-      [...palavras(l.dados.corporateName), ...palavras(l.dados.tradeName)].forEach((p) => s.add(p));
-      nomes.set(l.dados.clientId, s);
-    }
-  }
-
-  const restante = (d: Registro["dados"]) =>
-    Math.round((Number(d.amount) - ((d.baixas ?? []) as BaixaLinha[]).reduce((s, b) => s + Number(b.valor), 0)) * 100) / 100;
-  const abertos = linhas
-    .filter((l) => l.colecao === "fos_transactions" && l.dados.type === "income" && l.dados.status !== "paid")
-    .map((l) => ({ ...l, falta: restante(l.dados) }))
-    .filter((l) => l.falta > 0.005)
-    .sort((a, b) => String(a.dados.dueDate).localeCompare(String(b.dados.dueDate)));
-
-  const usados = new Set<string>();
-  let feitos = 0;
-  for (const m of novos) {
-    const valor = Number(m.valor);
-    const mesmoValor = abertos.filter((t) => !usados.has(t.id) && Math.abs(t.falta - valor) < 0.01);
-    if (!mesmoValor.length) continue;
-
-    let escolhido: (typeof abertos)[number] | undefined;
-    const doDoc = m.pagador_doc ? clientesDoDoc.get(m.pagador_doc) : undefined;
-    if (doDoc?.size) {
-      escolhido = mesmoValor.find((t) => doDoc.has(t.dados.clientId));
-    } else if (m.pagador_nome) {
-      const pag = new Set(palavras(m.pagador_nome));
-      const batem = mesmoValor.filter((t) => [...(nomes.get(t.dados.clientId) ?? [])].some((p) => pag.has(p)));
-      const clientes = new Set(batem.map((t) => t.dados.clientId));
-      if (clientes.size === 1) escolhido = batem[0];
-    }
-    if (!escolhido) continue;
-
-    const baixaId = `bx_inter_${m.id}`;
-    const forma = m.forma === "PIX" ? "Pix" : m.forma?.includes("BOLETO") ? "Boleto" : m.forma ? "Transferência" : "Inter";
-    const baixa = {
-      id: baixaId,
-      data: m.data,
-      valor: valor,
-      contaId: integ.conta_financeira_id || undefined,
-      forma,
-      observacao: `Banco Inter: ${m.pagador_nome ?? m.descricao ?? ""}`.trim(),
-      registradaEm: new Date().toISOString(),
-    };
-    const d = escolhido.dados;
-    const baixas = [...(d.baixas ?? []), baixa];
-    const quitado = escolhido.falta - valor <= 0.005;
-    const novo = {
-      ...d,
-      baixas,
-      status: quitado ? "paid" : d.status,
-      paymentDate: quitado ? m.data : d.paymentDate,
-      financialAccountId: integ.conta_financeira_id || d.financialAccountId,
-    };
-    const { error: e3 } = await db
-      .from("os_registros")
-      .update({ dados: novo, atualizado_em: new Date().toISOString() })
-      .eq("user_id", integ.user_id)
-      .eq("colecao", "fos_transactions")
-      .eq("id", escolhido.id);
-    if (e3) throw e3;
-    await db
-      .from("os_banco_movimentos")
-      .update({ situacao: "conciliado", transacao_id: escolhido.id, baixa_id: baixaId, conciliado_automatico: true, conciliado_em: new Date().toISOString() })
-      .eq("id", m.id);
-    usados.add(escolhido.id);
-    feitos++;
-  }
-  return feitos;
+  return aplicarAutomatico(db, integ.user_id);
 }
